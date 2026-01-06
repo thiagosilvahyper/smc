@@ -101,7 +101,4 @@ pip install .
 ## 💡 Suporte
 
 Para integração customizada ou deploy em K8s:
-- Contato: seu-email@domain.com
-- Docs: https://smc-docs.example.com
-- Issues: https://github.com/seu-repo/smc/issues
-
+- Contato: hyperokbit@gmail.com
