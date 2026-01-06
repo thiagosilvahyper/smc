@@ -1,0 +1,195 @@
+version: "3.9"
+
+services:
+  # ============================================================================
+  # SMC gRPC Server (núcleo de alta performance)
+  # ============================================================================
+  smc-grpc:
+    build:
+      context: .
+      dockerfile: Dockerfile.prod
+    container_name: smc-grpc-server
+    environment:
+      # Configuração do Core
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUNBUFFERED: "1"
+      SMC_DDR_CAPACITY_MB: "${SMC_DDR_CAPACITY_MB:-512}"
+      SMC_HOT_FRACTION: "${SMC_HOT_FRACTION:-0.30}"
+      SMC_WARM_FRACTION: "${SMC_WARM_FRACTION:-0.40}"
+      SMC_GRPC_PORT: "50051"
+      SMC_GRPC_WORKERS: "${SMC_GRPC_WORKERS:-10}"
+      # Performance tuning
+      PYTHONOPTIMIZE: "2"
+      # Disable GC durante operações críticas (re-enable periodicamente)
+      PYTHONGC: "auto"
+    ports:
+      - "50051:50051"  # gRPC (HTTP/2)
+    networks:
+      - smc-network
+    volumes:
+      # Persistência de dados offload (COLD tier)
+      - smc-offload:/var/smc/offload
+      # Shared logs para observabilidade
+      - smc-logs:/var/log/smc
+    healthcheck:
+      test: ["CMD", "python", "-c", "import grpc; stub = grpc.channel_ready_future(grpc.aio.secure_channel('localhost:50051', grpc.local_channel_credentials())).result(timeout=2); print('OK')"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    restart: unless-stopped
+    # Resource limits (não deixar consumir todo sistema)
+    deploy:
+      resources:
+        limits:
+          cpus: "${SMC_GRPC_CPU_LIMIT:-2.0}"
+          memory: "${SMC_GRPC_MEM_LIMIT:-2G}"
+        reservations:
+          cpus: "${SMC_GRPC_CPU_RESERVE:-1.0}"
+          memory: "${SMC_GRPC_MEM_RESERVE:-1G}"
+    # Logging
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # ============================================================================
+  # SMC Dashboard (FastAPI + Prometheus metrics)
+  # ============================================================================
+  smc-dashboard:
+    build:
+      context: .
+      dockerfile: Dockerfile.prod
+    container_name: smc-dashboard
+    command: python smc_dashboard.py
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUNBUFFERED: "1"
+      SMC_GRPC_HOST: "smc-grpc"
+      SMC_GRPC_PORT: "50051"
+      DASHBOARD_HOST: "0.0.0.0"
+      DASHBOARD_PORT: "8000"
+      DASHBOARD_RELOAD: "${DASHBOARD_RELOAD:-false}"
+    ports:
+      - "8000:8000"  # FastAPI HTTP
+    depends_on:
+      smc-grpc:
+        condition: service_healthy
+    networks:
+      - smc-network
+    volumes:
+      - smc-logs:/var/log/smc:ro
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "${SMC_DASHBOARD_CPU_LIMIT:-1.0}"
+          memory: "${SMC_DASHBOARD_MEM_LIMIT:-512M}"
+        reservations:
+          cpus: "${SMC_DASHBOARD_CPU_RESERVE:-0.5}"
+          memory: "${SMC_DASHBOARD_MEM_RESERVE:-256M}"
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "5m"
+        max-file: "2"
+
+  # ============================================================================
+  # Prometheus (opcional: coleta de métricas)
+  # ============================================================================
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: smc-prometheus
+    environment:
+      - TZ=UTC
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - smc-prometheus-data:/prometheus
+    ports:
+      - "9090:9090"
+    networks:
+      - smc-network
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--web.console.libraries=/usr/share/prometheus/console_libraries"
+      - "--web.console.templates=/usr/share/prometheus/consoles"
+    depends_on:
+      - smc-dashboard
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:9090/-/healthy"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "5m"
+        max-file: "2"
+
+  # ============================================================================
+  # Grafana (opcional: visualização de métricas)
+  # ============================================================================
+  grafana:
+    image: grafana/grafana:latest
+    container_name: smc-grafana
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:-admin}
+      - GF_USERS_ALLOW_SIGN_UP=false
+    volumes:
+      - smc-grafana-data:/var/lib/grafana
+      - ./grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+    ports:
+      - "3000:3000"
+    networks:
+      - smc-network
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "5m"
+        max-file: "2"
+
+# ============================================================================
+# Networks
+# ============================================================================
+networks:
+  smc-network:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.20.0.0/16
+
+# ============================================================================
+# Volumes
+# ============================================================================
+volumes:
+  # COLD tier: armazenamento persistente
+  smc-offload:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=256m"  # Ajuste conforme necessário
+
+  # Logs centralizados
+  smc-logs:
+    driver: local
+
+  # Prometheus + Grafana data
+  smc-prometheus-data:
+    driver: local
+
+  smc-grafana-data:
+    driver: local

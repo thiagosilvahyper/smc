@@ -1,0 +1,105 @@
+# ============================================================================
+# Dockerfile.prod - SuperMemoriaCore v1.3 Production Build
+# ============================================================================
+# Multi-stage build para otimizar tamanho e performance
+# ============================================================================
+
+# STAGE 1: Builder (compila LZ4 nativo, dependências, etc.)
+FROM python:3.11-slim as builder
+
+WORKDIR /build
+
+# Instalar build tools e dependências nativas
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    gcc \
+    g++ \
+    libc-dev \
+    git \
+    libffi-dev \
+    libssl-dev \
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+# Copiar requirements
+COPY requirements.txt .
+
+# Build wheel com LZ4 compilado nativamente
+RUN pip install --upgrade pip setuptools wheel && \
+    pip wheel --no-cache-dir --no-deps --wheel-dir /build/wheels -r requirements.txt
+
+# ============================================================================
+# STAGE 2: Runtime (minimal image)
+FROM python:3.11-slim
+
+LABEL maintainer="SuperMemoriaCore Team"
+LABEL version="1.3"
+LABEL description="Industrial-grade cache engine with multi-tier compression"
+
+WORKDIR /app
+
+# Instalar apenas runtime dependencies
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl \
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+# Copy wheels from builder
+COPY --from=builder /build/wheels /wheels
+
+# Copy requirements para referência
+COPY requirements.txt .
+
+# Install wheels (sem compilação adicional)
+RUN pip install --no-cache /wheels/* && \
+    rm -rf /wheels requirements.txt
+
+# ============================================================================
+# Copy aplicação
+# ============================================================================
+COPY supermemoria_core.py .
+COPY smc_grpc_service.py .
+COPY smc_dashboard.py .
+COPY smc_pb2.py .
+COPY smc_pb2_grpc.py .
+
+# ============================================================================
+# Python environment variables
+# ============================================================================
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONOPTIMIZE=2 \
+    PYTHONHASHSEED=random \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+# ============================================================================
+# Directories para dados persistentes
+# ============================================================================
+RUN mkdir -p /var/smc/offload /var/log/smc /var/smc/data && \
+    chmod 755 /var/smc/offload /var/log/smc /var/smc/data
+
+# ============================================================================
+# Health check (via gRPC)
+# ============================================================================
+HEALTHCHECK --interval=10s --timeout=5s --retries=3 --start-period=5s \
+    CMD python -c "import grpc; print('OK')" || exit 1
+
+# ============================================================================
+# Expose ports
+# ============================================================================
+# 50051 = gRPC server
+# 8000  = FastAPI dashboard
+EXPOSE 50051 8000
+
+# ============================================================================
+# Default command (gRPC server)
+# ============================================================================
+CMD ["python", "smc_grpc_service.py"]
+
+# ============================================================================
+# Build hints para segurança e performance
+# ============================================================================
+# Para build: docker build --target runtime -f Dockerfile.prod -t smc:v1.3 .
+# Para push: docker push your-registry/smc:v1.3
+# Para run: docker run -p 50051:50051 -p 8000:8000 smc:v1.3

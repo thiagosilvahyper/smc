@@ -1,0 +1,30 @@
+# SuperMemoriaCore v1.3 - Production Requirements
+# Python 3.10+
+
+# Core
+lz4==4.3.3
+python-dotenv==1.0.0
+
+# gRPC & API
+grpcio==1.62.1
+grpcio-tools==1.62.1
+grpcio-health-checking==1.62.1
+grpcio-reflection==1.62.1
+
+# FastAPI Dashboard
+fastapi==0.109.0
+uvicorn[standard]==0.27.0
+pydantic==2.5.0
+
+# Monitoring
+prometheus-client==0.19.0
+
+# Performance
+numpy==1.24.3  # Opcional: para operações vetorizadas
+
+# Development (opcional)
+pytest==7.4.3
+pytest-asyncio==0.23.2
+black==23.12.1
+pylint==3.0.3
+mypy==1.7.1

@@ -1,0 +1,132 @@
+syntax = "proto3";
+
+package supermemoriacore;
+
+option java_multiple_files = true;
+option java_package = "com.supermemoriacore.grpc";
+option java_outer_classname = "SuperMemoriaCoreProto";
+option go_package = "github.com/seu-repo/smc/internal/pb";
+
+// ============================================================================
+// SuperMemoriaCore gRPC Service Definition
+// ============================================================================
+
+service SuperMemoriaCoreService {
+  // Criar um novo bloco no cache (HOT/WARM/COLD decidido automaticamente)
+  rpc CreateBlock(CreateBlockRequest) returns (CreateBlockResponse);
+  
+  // Acessar um bloco (leitura + atualização de métricas)
+  rpc AccessBlock(AccessBlockRequest) returns (AccessBlockResponse);
+  
+  // Promover um bloco para um tier superior
+  rpc PromoteBlock(PromoteBlockRequest) returns (PromoteBlockResponse);
+  
+  // Obter snapshot de métricas
+  rpc GetMetrics(GetMetricsRequest) returns (GetMetricsResponse);
+  
+  // Stream contínuo de métricas (server-side streaming)
+  rpc StreamMetrics(StreamMetricsRequest) returns (stream StreamMetricsResponse);
+}
+
+// ============================================================================
+// Create Block RPC
+// ============================================================================
+
+message CreateBlockRequest {
+  int32 file_id = 1;
+  int64 offset = 2;
+  bytes data = 3;
+}
+
+message CreateBlockResponse {
+  bool success = 1;
+  string error = 2;
+}
+
+// ============================================================================
+// Access Block RPC
+// ============================================================================
+
+message AccessBlockRequest {
+  int32 file_id = 1;
+  int64 offset = 2;
+  bool crc_fail = 3;
+  int32 access_type = 4;  // 1=READ, 2=WRITE, 3=PREFETCH
+}
+
+message AccessBlockResponse {
+  bool success = 1;
+  bytes data = 2;
+  int64 latency_us = 3;
+  string error = 4;
+}
+
+// ============================================================================
+// Promote Block RPC
+// ============================================================================
+
+message PromoteBlockRequest {
+  int32 file_id = 1;
+  int64 offset = 2;
+  int32 target_tier = 3;  // 1=HOT, 2=WARM, 3=COLD
+}
+
+message PromoteBlockResponse {
+  bool success = 1;
+  string error = 2;
+}
+
+// ============================================================================
+// Get Metrics RPC
+// ============================================================================
+
+message GetMetricsRequest {
+  // Empty
+}
+
+message GetMetricsResponse {
+  int64 timestamp_us = 1;
+  
+  // Tier distribution
+  int32 blocks = 2;
+  int32 hot_blocks = 3;
+  int32 warm_blocks = 4;
+  int32 cold_blocks = 5;
+  
+  // Memory usage
+  int64 hot_bytes = 6;
+  int64 warm_bytes = 7;
+  int64 ddr_used_bytes = 8;
+  
+  // Latency percentiles
+  double avg_latency_us = 9;
+  double p95_latency_us = 10;
+  double p99_latency_us = 11;
+  
+  // Health metrics
+  double avg_debt = 12;
+  double avg_emi = 13;
+  int32 spikes = 14;
+  int32 crc_fails = 15;
+  
+  // Service metrics
+  int64 service_requests = 16;
+  int64 service_errors = 17;
+}
+
+// ============================================================================
+// Stream Metrics RPC
+// ============================================================================
+
+message StreamMetricsRequest {
+  int32 interval_ms = 1;  // Intervalo de atualização em ms (default: 100)
+}
+
+message StreamMetricsResponse {
+  int64 timestamp_us = 1;
+  int64 ddr_used_bytes = 2;
+  double avg_latency_us = 3;
+  double p99_latency_us = 4;
+  double avg_debt = 5;
+  int32 spikes = 6;
+}
